@@ -34,18 +34,18 @@ style = "bold blue"
 truncation_length = 4
 truncate_to_repo = true
 truncation_symbol = "…/"
-read_only = " "
+read_only = " \uf023"
 read_only_style = "red"
 
 [git_branch]
-symbol = " "
+symbol = "\ue0a0 "
 style = "bold mauve"
 format = "[$symbol$branch(:$remote_branch)]($style) "
 
 [git_commit]
 style = "bold green"
 tag_disabled = false
-tag_symbol = "  "
+tag_symbol = " \uf02b "
 
 [git_state]
 style = "bold yellow"
@@ -59,12 +59,13 @@ diverged = "⇡${ahead_count}⇣${behind_count}"
 stashed = "≡"
 
 # Shows the compiler that `clang` on PATH resolves to whenever the current
-# directory holds C or C++ sources.
+# directory holds C or C++ sources or is the root of a CMake/clang project.
 [c]
-symbol = " "
+symbol = "\ue61d "
 style = "bold sapphire"
 format = "[$symbol($version(-$name) )]($style)"
 detect_extensions = ["c", "h", "cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "ipp", "tpp", "ixx", "cppm"]
+detect_files = ["CMakeLists.txt", "CMakePresets.json", "compile_commands.json", ".clang-format", ".clang-tidy", ".clangd"]
 commands = [["clang", "--version"], ["cc", "--version"]]
 
 [cmake]
@@ -72,25 +73,28 @@ symbol = "△ "
 style = "bold teal"
 format = "[$symbol($version )]($style)"
 
+# Only shown while a virtual environment is active; C++ repositories often
+# carry a requirements.txt for build scripts, which is not worth prompt space.
 [python]
-symbol = " "
+symbol = "\ue73c "
 style = "yellow"
 format = '[${symbol}(${version} )(\($virtualenv\) )]($style)'
 detect_extensions = []
-detect_files = ["pyproject.toml", "requirements.txt", "conanfile.py", ".python-version"]
+detect_files = []
+detect_folders = []
 
 [container]
 style = "bold red dimmed"
 format = "[$symbol \\[$name\\]]($style) "
 
 [jobs]
-symbol = " "
+symbol = "\uf013 "
 style = "bold lavender"
 
 [cmd_duration]
 min_time = 2000
 style = "yellow"
-format = "[ $duration]($style)"
+format = "[\uf252 $duration]($style)"
 
 [status]
 disabled = false
