@@ -1,0 +1,136 @@
+# Starship prompt for C++ development (Catppuccin Mocha).
+# Installed by setup-shell.sh to ~/.config/cppdev-shell/starship.toml.
+# Compatible with starship >= 1.22 (the Ubuntu 26.04 package).
+# Glyphs are written as \uXXXX escapes and need a Nerd Font.
+
+"$schema" = 'https://starship.rs/config-schema.json'
+
+add_newline = true
+command_timeout = 800
+palette = "catppuccin_mocha"
+
+format = """
+$username$hostname$directory$git_branch$git_commit$git_state$git_status\
+$c$cmake$python$container\
+$fill\
+$jobs$cmd_duration
+$status$character"""
+
+[fill]
+symbol = " "
+
+[username]
+format = "[$user]($style)"
+style_user = "bold peach"
+style_root = "bold red"
+
+[hostname]
+ssh_only = true
+format = "[@$hostname]($style) "
+style = "bold peach"
+
+[directory]
+style = "bold blue"
+truncation_length = 4
+truncate_to_repo = true
+truncation_symbol = "…/"
+read_only = " \uf023"
+read_only_style = "red"
+
+[git_branch]
+symbol = "\ue0a0 "
+style = "bold mauve"
+format = "[$symbol$branch(:$remote_branch)]($style) "
+
+[git_commit]
+style = "bold green"
+tag_disabled = false
+tag_symbol = " \uf02b "
+
+[git_state]
+style = "bold yellow"
+
+[git_status]
+style = "red"
+format = '([\[$all_status$ahead_behind\]]($style) )'
+ahead = "⇡${count}"
+behind = "⇣${count}"
+diverged = "⇡${ahead_count}⇣${behind_count}"
+stashed = "≡"
+
+# Shows the compiler that `clang` on PATH resolves to whenever the current
+# directory holds C or C++ sources or is the root of a CMake/clang project.
+[c]
+symbol = "\ue61d "
+style = "bold sapphire"
+format = "[$symbol($version(-$name) )]($style)"
+detect_extensions = ["c", "h", "cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "ipp", "tpp", "ixx", "cppm"]
+detect_files = ["CMakeLists.txt", "CMakePresets.json", "compile_commands.json", ".clang-format", ".clang-tidy", ".clangd"]
+commands = [["clang", "--version"], ["cc", "--version"]]
+
+[cmake]
+symbol = "△ "
+style = "bold teal"
+format = "[$symbol($version )]($style)"
+
+# Only shown while a virtual environment is active; C++ repositories often
+# carry a requirements.txt for build scripts, which is not worth prompt space.
+[python]
+symbol = "\ue73c "
+style = "yellow"
+format = '[${symbol}(${version} )(\($virtualenv\) )]($style)'
+detect_extensions = []
+detect_files = []
+detect_folders = []
+
+[container]
+style = "bold red dimmed"
+format = "[$symbol \\[$name\\]]($style) "
+
+[jobs]
+symbol = "\uf013 "
+style = "bold lavender"
+
+[cmd_duration]
+min_time = 2000
+style = "yellow"
+format = "[\uf252 $duration]($style)"
+
+[status]
+disabled = false
+format = "[$status]($style) "
+style = "bold red"
+pipestatus = true
+pipestatus_format = '\[$pipestatus\] '
+
+[character]
+success_symbol = "[❯](bold green)"
+error_symbol = "[❯](bold red)"
+
+[palettes.catppuccin_mocha]
+rosewater = "#f5e0dc"
+flamingo = "#f2cdcd"
+pink = "#f5c2e7"
+mauve = "#cba6f7"
+red = "#f38ba8"
+maroon = "#eba0ac"
+peach = "#fab387"
+yellow = "#f9e2af"
+green = "#a6e3a1"
+teal = "#94e2d5"
+sky = "#89dceb"
+sapphire = "#74c7ec"
+blue = "#89b4fa"
+lavender = "#b4befe"
+text = "#cdd6f4"
+subtext1 = "#bac2de"
+subtext0 = "#a6adc8"
+overlay2 = "#9399b2"
+overlay1 = "#7f849c"
+overlay0 = "#6c7086"
+surface2 = "#585b70"
+surface1 = "#45475a"
+surface0 = "#313244"
+base = "#1e1e2e"
+mantle = "#181825"
+crust = "#11111b"
