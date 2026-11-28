@@ -1,11 +1,13 @@
 # WSL C++ Dev Setup (Clang-first)
 
-Bootstrap a modern **C++ in WSL** environment with a **clang/clangd-first** workflow for **VS Code**.
+Bootstrap a modern **C++ on Ubuntu** environment (WSL or native) with a **clang/clangd-first** workflow for **VS Code**.
 
 ## What this gives you
 
-- Ubuntu WSL bootstrap (24.04+)
-- LLVM/Clang 22, the current stable release; falls back to `apt.llvm.org` when the selected version is not in Ubuntu repos
+- Ubuntu bootstrap (24.04+), in WSL or on a native install
+- LLVM/Clang 23, the current stable release; falls back to `apt.llvm.org` when the selected version is not in Ubuntu repos
+- CMake 3.29 or newer, from Kitware's APT repository when Ubuntu's package is older (24.04 ships 3.28)
+- `check-dev-env.sh`, a read-only report of every tool's version against its minimum
 - `update-alternatives` registration so `clang`, `clang++`, `clangd`, `clang-tidy`, etc. resolve to the selected LLVM major
 - VS Code setup flow for WSL (optional Windows install + optional extension install)
 - Interactive optional-tool selection at startup (all prompts are collected before package installs begin)
@@ -19,9 +21,10 @@ Bootstrap a modern **C++ in WSL** environment with a **clang/clangd-first** work
 
 ## Requirements
 
-- Windows 11
-- WSL2
-- Ubuntu 24.04+ in WSL
+- Ubuntu 24.04 or newer
+- Either WSL2 on Windows 11, or a native install (Kubuntu and other flavours included)
+
+The Windows-side steps (installing VS Code with winget) only run under WSL.
 
 ---
 
@@ -64,7 +67,8 @@ GENERATE_VSCODE_SETTINGS=1 \
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LLVM_VERSION` | `22` | Current stable LLVM; `latest` resolves the newest stable major available (currently 22), and numeric values `>=21` select an explicit release |
+| `LLVM_VERSION` | `23` | Current stable LLVM; `latest` resolves the newest stable major available (currently 23), and numeric values `>=22` select an explicit release |
+| `INSTALL_KITWARE_CMAKE` | unset | Unset: use Kitware's APT repository only when Ubuntu's CMake is older than 3.29. `1` forces it, `0` forbids it |
 | `INSTALL_WINDOWS_VSCODE` | `1` | Install Windows VS Code through winget when in WSL |
 | `INSTALL_VSCODE_EXTENSIONS` | `1` | Install recommended clangd/CMake extensions |
 | `INSTALL_VSCODE_EXT_CLANGD` | unset | Install `llvm-vs-code-extensions.vscode-clangd` (`1`/`0`); defaults to `1` when `INSTALL_VSCODE_EXTENSIONS=1` |
@@ -109,6 +113,12 @@ Runtime output behavior:
 
 ---
 
+## Where the minimums come from
+
+The floors track what a current C++23 project needs, using [tasksmack](https://github.com/mgradwohl/tasksmack) as the reference: Clang 23 with libc++, CMake 3.29, ccache 4.9.1, Git 2.30 and Python 3.14. Project-specific libraries (GUI, libbpf, systemd headers) are left to each project's own setup script.
+
+---
+
 ## Should you generate `.vscode` defaults?
 
 If you are unsure, choose **No** first.
@@ -128,16 +138,23 @@ The script never overwrites existing `.vscode` files.
 
 ## After install
 
-Verify:
+Verify (bootstrap runs this for you at the end, and you can rerun it any time):
 
 ```bash
-clang --version
-clangd --version
-clang-tidy --version
-cmake --version
-ninja --version
-python3 --version
+./check-dev-env.sh
 ```
+
+It lists each tool with its version, the minimum it is held to, and where it resolves on `PATH`, then builds and runs a one-line program against libstdc++, libc++, the sanitizers and lld. It changes nothing.
+
+| Level | Tools | Effect when missing or too old |
+|---|---|---|
+| Required | `cmake` >= 3.29, `ninja` >= 1.11, `git` >= 2.30, `clang`, `clang++`, `clangd`, `clang-format`, `clang-tidy`, `ld.lld` at LLVM 23+ | Exit status 1 |
+| Recommended | `ccache` >= 4.9.1, `python3` >= 3.14, `lldb`, `clang-scan-deps`, `llvm-ar`, `llvm-cov`, `llvm-profdata`, `llvm-symbolizer`, `run-clang-tidy`, `gdb`, libc++, sanitizer runtimes | Warning |
+| Optional | `mold`, `gh`, and the terminal tools | Listed only |
+
+It also warns about **LLVM version skew**: unversioned tools that resolve to a different LLVM major than `clang` (for example `clang` 23 with `lldb` 22). That happens when only some tools were registered with `update-alternatives`; bootstrap registers the whole set.
+
+The minimums can be overridden with `LLVM_VERSION`, `MIN_CMAKE_VERSION`, `MIN_NINJA_VERSION`, `MIN_CCACHE_VERSION`, `MIN_GIT_VERSION` and `MIN_PYTHON_VERSION`.
 
 Open the current directory in VS Code (from WSL):
 
@@ -293,7 +310,7 @@ Then reopen Ubuntu and rerun bootstrap if needed.
 Rerun bootstrap. It validates the full required LLVM package set for the selected major and falls back to `apt.llvm.org` when Ubuntu repositories are incomplete for that major.
 
 For optional LLVM packages (`lld`, `lldb`, `libc++`, `libc++abi`):
-- the script first tries exact versioned names (for example `lld-22`),
+- the script first tries exact versioned names (for example `lld-23`),
 - then tries exact versioned names after enabling `apt.llvm.org`,
 - then tries unversioned fallbacks only if the package major is recent enough (at least requested major minus one).
 
@@ -310,7 +327,11 @@ INSTALL_WINDOWS_VSCODE=0 ./bootstrap-wsl-dev.sh
 ## What changed recently
 
 - Added `setup-shell.sh`: bash prompt, CLI tools, CMake workflow helpers and a Konsole profile, also runnable on native Ubuntu/Kubuntu
-- LLVM defaults to the current stable 22 release instead of the LLVM 23 development snapshot
+- LLVM defaults to 23, now the stable release; the accepted minimum is 22
+- CMake is held to 3.29+, using Kitware's signed APT repository (key fingerprint verified) when Ubuntu's package is older
+- `libclang-rt-<N>-dev` is installed so sanitizers, coverage and PGO link under `--no-install-recommends`
+- More tools are registered with `update-alternatives` (`ld.lld`, `clang-scan-deps`, `run-clang-tidy`, `lldb-dap`, `llvm-addr2line` and others), and each group is reset to automatic so the selected LLVM wins over an earlier manual choice
+- Added `check-dev-env.sh` to verify versions against minimums and flag LLVM version skew
 - GitHub CLI installs from GitHub's maintained APT repository instead of Ubuntu's obsolete 2.46 package
 - apt.llvm.org support is detected from the requested release endpoint, including Ubuntu 26.04, rather than a hard-coded codename list
 - `apt-get full-upgrade` path removed
