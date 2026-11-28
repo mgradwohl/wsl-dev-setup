@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# WSL Ubuntu C++ development bootstrap
-# Intended for Ubuntu WSL, with support for Ubuntu 24.04 and newer.
+# Ubuntu C++ development bootstrap (WSL or native)
+# Supports Ubuntu 24.04 and newer.
 #
 # Usage:
 #   chmod +x bootstrap-wsl-dev.sh
@@ -15,9 +15,14 @@ set -Eeuo pipefail
 #   GENERATE_VSCODE_SETTINGS=1 ./bootstrap-wsl-dev.sh
 #   INSTALL_SHELL_SETUP=1 ./bootstrap-wsl-dev.sh   (runs setup-shell.sh at the end)
 
-LLVM_VERSION="${LLVM_VERSION:-22}"
-MIN_LLVM_VERSION=21
-STABLE_LLVM_VERSION=22
+LLVM_VERSION="${LLVM_VERSION:-23}"
+MIN_LLVM_VERSION=22
+STABLE_LLVM_VERSION=23
+# Oldest CMake this setup accepts. 3.29 brings CMAKE_LINKER_TYPE and is what
+# current C++23 projects (for example tasksmack) declare as their minimum.
+# Ubuntu 24.04 ships 3.28, so Kitware's APT repository is used below this floor.
+MIN_CMAKE_VERSION="3.29"
+KITWARE_APT_KEY_FINGERPRINT="4DBEBE3EEC96E7B8C6EC5BE99E92FDC6C5B9BA75"
 LLVM_APT_KEY_FINGERPRINT="6084F3CF814B57C1CF12EFD515CF4D18AF4F7421"
 GITHUB_CLI_APT_KEY_FINGERPRINTS=(
     "2C6106201985B60E6C7AC87323F3D4EA75716059"
@@ -42,6 +47,7 @@ INSTALL_PROFILE_RELIABILITY="${INSTALL_PROFILE_RELIABILITY:-}"
 INSTALL_PROFILE_TESTING="${INSTALL_PROFILE_TESTING:-}"
 INSTALL_PROFILE_PRODUCTIVITY="${INSTALL_PROFILE_PRODUCTIVITY:-}"
 INSTALL_SHELL_SETUP="${INSTALL_SHELL_SETUP:-}"
+INSTALL_KITWARE_CMAKE="${INSTALL_KITWARE_CMAKE:-}"
 CHECK_ONLY="${CHECK_ONLY:-0}"
 
 CURRENT_STEP="startup"
@@ -169,6 +175,7 @@ validate_configuration() {
     validate_bool_or_empty "INSTALL_PROFILE_TESTING" "$INSTALL_PROFILE_TESTING"
     validate_bool_or_empty "INSTALL_PROFILE_PRODUCTIVITY" "$INSTALL_PROFILE_PRODUCTIVITY"
     validate_bool_or_empty "INSTALL_SHELL_SETUP" "$INSTALL_SHELL_SETUP"
+    validate_bool_or_empty "INSTALL_KITWARE_CMAKE" "$INSTALL_KITWARE_CMAKE"
 }
 
 require_ubuntu() {
@@ -186,7 +193,7 @@ show_startup_banner() {
     cat <<'EOF'
 
 ============================================================
-  WSL C++ Bootstrap (Clang/LLVM-first)
+  C++ Bootstrap for Ubuntu (Clang/LLVM-first)
 ============================================================
 
 EOF
@@ -389,7 +396,6 @@ install_base_packages() {
         build-essential \
         ca-certificates \
         ccache \
-        cmake \
         curl \
         file \
         gdb \
@@ -409,6 +415,99 @@ install_base_packages() {
         wget \
         zip
     ok "Base packages installed"
+}
+
+# Prints the version apt would install for a package, without epoch or revision.
+apt_candidate_version() {
+    local version
+    version="$(apt-cache policy "$1" 2>/dev/null | awk '/Candidate:/ { print $2; exit }')"
+    [[ -n "$version" && "$version" != "(none)" ]] || return 1
+    version="${version#*:}"
+    printf '%s\n' "${version%%-*}"
+}
+
+configure_kitware_repo() {
+    local repository_url="https://apt.kitware.com/ubuntu"
+    local release_url="${repository_url}/dists/${VERSION_CODENAME}/Release"
+    if ! curl --fail --location --silent --show-error \
+        --proto '=https' --tlsv1.2 \
+        --retry 3 --retry-connrefused \
+        --head "$release_url" >/dev/null; then
+        warn "Kitware does not publish CMake packages for Ubuntu '${VERSION_CODENAME}' (${release_url})."
+        return 1
+    fi
+
+    log "Adding Kitware's APT repository for a current CMake"
+    local keyring_path="/etc/apt/keyrings/kitware-archive-keyring.gpg"
+    local keyring_tmp
+    keyring_tmp="$(mktemp)"
+    curl --fail --location --silent --show-error \
+        --proto '=https' --tlsv1.2 \
+        --retry 3 --retry-connrefused \
+        https://apt.kitware.com/keys/kitware-archive-latest.asc \
+        --output "$keyring_tmp"
+
+    if ! keyring_matches_fingerprints "$keyring_tmp" "$KITWARE_APT_KEY_FINGERPRINT"; then
+        rm -f "$keyring_tmp"
+        die "The downloaded Kitware repository key did not match fingerprint ${KITWARE_APT_KEY_FINGERPRINT}."
+    fi
+
+    sudo install -d -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
+    sudo gpg --dearmor --yes -o "$keyring_path" "$keyring_tmp"
+    sudo chmod 0644 "$keyring_path"
+    rm -f "$keyring_tmp"
+
+    local sources_file="/etc/apt/sources.list.d/kitware.list"
+    printf 'deb [signed-by=%s] %s/ %s main\n' \
+        "$keyring_path" "$repository_url" "$VERSION_CODENAME" |
+        sudo tee "$sources_file" >/dev/null
+
+    if ! sudo apt-get update; then
+        sudo rm -f "$sources_file"
+        sudo apt-get update || true
+        warn "apt metadata refresh failed with Kitware's repository; removed ${sources_file}."
+        return 1
+    fi
+}
+
+# Installs CMake, from Kitware's repository when the distro package is older
+# than MIN_CMAKE_VERSION. INSTALL_KITWARE_CMAKE=1 forces Kitware, 0 forbids it.
+install_cmake() {
+    CURRENT_STEP="install cmake"
+    local candidate policy use_kitware="$INSTALL_KITWARE_CMAKE"
+    candidate="$(apt_candidate_version cmake || true)"
+
+    if [[ -z "$use_kitware" ]]; then
+        if [[ -n "$candidate" ]] && dpkg --compare-versions "$candidate" ge "$MIN_CMAKE_VERSION"; then
+            use_kitware="0"
+        else
+            use_kitware="1"
+        fi
+    fi
+
+    # A Kitware entry from an earlier run or another tool already serves cmake.
+    policy="$(apt-cache policy cmake 2>/dev/null || true)"
+    if [[ "$use_kitware" == "1" && "$policy" == *"apt.kitware.com"* ]]; then
+        use_kitware="0"
+    fi
+
+    if [[ "$use_kitware" == "1" ]]; then
+        if [[ -n "$candidate" ]]; then
+            log "CMake ${candidate} from Ubuntu is older than ${MIN_CMAKE_VERSION}"
+        fi
+        configure_kitware_repo || warn "Continuing with the distro CMake package."
+    fi
+
+    log "Installing CMake"
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y cmake
+
+    local installed
+    installed="$(cmake --version 2>/dev/null | awk 'NR == 1 { print $3 }')"
+    if [[ -n "$installed" ]] && dpkg --compare-versions "$installed" ge "$MIN_CMAKE_VERSION"; then
+        ok "CMake ${installed} installed"
+    else
+        warn "CMake ${installed:-unknown} is older than ${MIN_CMAKE_VERSION}; projects that require ${MIN_CMAKE_VERSION}+ will not configure."
+    fi
 }
 
 keyring_matches_fingerprints() {
@@ -618,7 +717,8 @@ No package installs or system changes will be made.
 
 Planned actions:
   1) Update apt metadata and resolve LLVM major from request: ${LLVM_VERSION_REQUESTED}
-  2) Install base packages: build-essential, cmake, ninja-build, ccache, gdb, git, Python 3 toolchain, and helpers
+  2) Install base packages: build-essential, ninja-build, ccache, gdb, git, Python 3 toolchain, and helpers;
+     install CMake >= ${MIN_CMAKE_VERSION} (Kitware's APT repository when the Ubuntu package is older)
   3) Install optional packages by selection:
      - Git LFS: $([[ "$INSTALL_GIT_LFS" == "1" ]] && echo "yes" || echo "no")
      - GitHub CLI from its official repository: $([[ "$INSTALL_GITHUB_CLI" == "1" ]] && echo "yes" || echo "no")
@@ -641,7 +741,8 @@ Planned actions:
      - CMake syntax extension: $([[ "$INSTALL_VSCODE_EXT_CMAKE_SYNTAX" == "1" ]] && echo "yes" || echo "no")
   10) Optionally generate .vscode defaults in current directory
   11) Configure git + ccache defaults and show versions
-  12) Terminal/shell setup via setup-shell.sh: $([[ "$INSTALL_SHELL_SETUP" == "1" ]] && echo "yes" || echo "no")
+  12) Verify the result with check-dev-env.sh (run it any time: ./check-dev-env.sh)
+  13) Terminal/shell setup via setup-shell.sh: $([[ "$INSTALL_SHELL_SETUP" == "1" ]] && echo "yes" || echo "no")
       (preview it with: ./setup-shell.sh --check)
 
 To run for real, set CHECK_ONLY=0 (or unset it) and rerun.
@@ -800,6 +901,9 @@ install_llvm() {
         "lldb-${LLVM_VERSION}"
         "libc++-${LLVM_VERSION}-dev"
         "libc++abi-${LLVM_VERSION}-dev"
+        # Sanitizer, coverage and PGO runtimes. Only a Recommends of clang-N,
+        # so --no-install-recommends would otherwise leave -fsanitize unusable.
+        "libclang-rt-${LLVM_VERSION}-dev"
     )
 
     local pkg fallback_pkg fallback_major
@@ -912,6 +1016,9 @@ install_llvm() {
     ok "LLVM/Clang ${LLVM_VERSION} installed (${LLVM_INSTALL_SOURCE})"
 }
 
+# Registers every tool in one pass so the unversioned names all resolve to the
+# same LLVM major. A partial set leaves clang on one release and lldb, llvm-ar
+# or llvm-symbolizer on another.
 configure_llvm_alternatives() {
     CURRENT_STEP="configure llvm alternatives"
     log "Registering LLVM ${LLVM_VERSION} as the default toolchain"
@@ -922,10 +1029,21 @@ configure_llvm_alternatives() {
         clangd
         clang-format
         clang-tidy
+        clang-apply-replacements
+        clang-include-cleaner
+        clang-scan-deps
+        git-clang-format
+        run-clang-tidy
         lld
+        ld.lld
         lldb
+        lldb-dap
+        lldb-server
+        llvm-addr2line
         llvm-ar
         llvm-cov
+        llvm-cxxfilt
+        llvm-dwarfdump
         llvm-nm
         llvm-objcopy
         llvm-objdump
@@ -947,6 +1065,9 @@ configure_llvm_alternatives() {
         if [[ -x "$versioned" ]]; then
             sudo update-alternatives \
                 --install "/usr/bin/${tool}" "$tool" "$versioned" "$((LLVM_VERSION * 10))"
+            # Back to automatic so the highest priority wins: --install alone
+            # leaves a group that an earlier --set made manual where it was.
+            sudo update-alternatives --auto "$tool" >/dev/null
             configured+=("$tool")
         else
             skipped+=("$tool")
@@ -1159,6 +1280,17 @@ EOF
     ok "Git and ccache configured"
 }
 
+run_environment_check() {
+    CURRENT_STEP="verify development environment"
+    local checker="${SCRIPT_DIR}/check-dev-env.sh"
+    [[ -r "$checker" ]] || return 0
+
+    log "Verifying the development environment"
+    if ! LLVM_VERSION="$LLVM_VERSION" MIN_CMAKE_VERSION="$MIN_CMAKE_VERSION" bash "$checker"; then
+        warn "check-dev-env.sh reported missing or outdated required tools (details above)."
+    fi
+}
+
 run_shell_setup() {
     CURRENT_STEP="terminal and shell setup"
     [[ "$INSTALL_SHELL_SETUP" == "1" ]] || return 0
@@ -1269,8 +1401,12 @@ Recommended CMake configure command:
     -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
-Open the current WSL directory in VS Code:
+Open the current directory in VS Code:
   code .
+EOF
+
+    if is_wsl; then
+        cat <<'EOF'
 
 If 'code' is not found immediately, run this in Windows PowerShell:
   wsl --shutdown
@@ -1281,6 +1417,7 @@ Recommended next actions for C++ in WSL:
   2) Configure with Ninja + compile_commands.json (command above)
   3) Run clangd from VS Code in this WSL environment
 EOF
+    fi
 
     if [[ "$INSTALL_SHELL_SETUP" != "1" && "$INSTALL_COPILOT_TOOLS" == "1" ]] && command_exists direnv; then
         cat <<'EOF'
@@ -1325,6 +1462,7 @@ main() {
     update_apt_metadata_and_resolve_llvm
     show_resolved_llvm_summary
     install_base_packages
+    install_cmake
     configure_github_cli_repo
     install_optional_packages
     install_tool_profile_bundles
@@ -1340,6 +1478,7 @@ main() {
     run_shell_setup
     cleanup
     show_versions
+    run_environment_check
     show_warnings_recap
 }
 
