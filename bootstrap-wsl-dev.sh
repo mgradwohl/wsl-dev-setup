@@ -13,6 +13,7 @@ set -Eeuo pipefail
 #   INSTALL_VSCODE_EXTENSIONS=0 ./bootstrap-wsl-dev.sh
 #   INSTALL_WINDOWS_VSCODE=0 ./bootstrap-wsl-dev.sh
 #   GENERATE_VSCODE_SETTINGS=1 ./bootstrap-wsl-dev.sh
+#   INSTALL_SHELL_SETUP=1 ./bootstrap-wsl-dev.sh   (runs setup-shell.sh at the end)
 
 LLVM_VERSION="${LLVM_VERSION:-22}"
 MIN_LLVM_VERSION=21
@@ -40,6 +41,7 @@ INSTALL_PROFILE_PERFORMANCE="${INSTALL_PROFILE_PERFORMANCE:-}"
 INSTALL_PROFILE_RELIABILITY="${INSTALL_PROFILE_RELIABILITY:-}"
 INSTALL_PROFILE_TESTING="${INSTALL_PROFILE_TESTING:-}"
 INSTALL_PROFILE_PRODUCTIVITY="${INSTALL_PROFILE_PRODUCTIVITY:-}"
+INSTALL_SHELL_SETUP="${INSTALL_SHELL_SETUP:-}"
 CHECK_ONLY="${CHECK_ONLY:-0}"
 
 CURRENT_STEP="startup"
@@ -58,6 +60,7 @@ LLVM_OPTIONAL_FALLBACK_REJECTED=()
 LLVM_ALTERNATIVES_CONFIGURED=()
 LLVM_ALTERNATIVES_SKIPPED=()
 APT_LLVM_REPO_ENABLED=0
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 trap 'on_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
 
@@ -165,6 +168,7 @@ validate_configuration() {
     validate_bool_or_empty "INSTALL_PROFILE_RELIABILITY" "$INSTALL_PROFILE_RELIABILITY"
     validate_bool_or_empty "INSTALL_PROFILE_TESTING" "$INSTALL_PROFILE_TESTING"
     validate_bool_or_empty "INSTALL_PROFILE_PRODUCTIVITY" "$INSTALL_PROFILE_PRODUCTIVITY"
+    validate_bool_or_empty "INSTALL_SHELL_SETUP" "$INSTALL_SHELL_SETUP"
 }
 
 require_ubuntu() {
@@ -259,6 +263,10 @@ configure_optional_choices() {
             if ask_yes_no "Install common Copilot tools (${COPILOT_TOOLS_BUNDLE_LABEL})?" "N"; then INSTALL_COPILOT_TOOLS="1"; else INSTALL_COPILOT_TOOLS="0"; fi
         fi
 
+        if [[ -z "$INSTALL_SHELL_SETUP" ]]; then
+            if ask_yes_no "Set up the terminal for C++ work (starship prompt, fzf/zoxide/eza, cmk/cmb/cmt helpers, Konsole profile on KDE)?" "N"; then INSTALL_SHELL_SETUP="1"; else INSTALL_SHELL_SETUP="0"; fi
+        fi
+
         if [[ -z "$GENERATE_VSCODE_SETTINGS" ]]; then
             if ask_yes_no "Generate .vscode/settings.json and .vscode/extensions.json in current directory?" "N"; then GENERATE_VSCODE_SETTINGS="1"; else GENERATE_VSCODE_SETTINGS="0"; fi
         fi
@@ -287,6 +295,7 @@ configure_optional_choices() {
     INSTALL_PROFILE_TESTING="${INSTALL_PROFILE_TESTING:-0}"
     INSTALL_PROFILE_PRODUCTIVITY="${INSTALL_PROFILE_PRODUCTIVITY:-0}"
     INSTALL_COPILOT_TOOLS="${INSTALL_COPILOT_TOOLS:-0}"
+    INSTALL_SHELL_SETUP="${INSTALL_SHELL_SETUP:-0}"
     GENERATE_VSCODE_SETTINGS="${GENERATE_VSCODE_SETTINGS:-0}"
     if [[ "$INSTALL_VSCODE_EXTENSIONS" == "1" ]]; then
         INSTALL_VSCODE_EXT_CLANGD="${INSTALL_VSCODE_EXT_CLANGD:-1}"
@@ -308,6 +317,7 @@ configure_optional_choices() {
     validate_bool "INSTALL_PROFILE_TESTING" "$INSTALL_PROFILE_TESTING"
     validate_bool "INSTALL_PROFILE_PRODUCTIVITY" "$INSTALL_PROFILE_PRODUCTIVITY"
     validate_bool "INSTALL_COPILOT_TOOLS" "$INSTALL_COPILOT_TOOLS"
+    validate_bool "INSTALL_SHELL_SETUP" "$INSTALL_SHELL_SETUP"
     validate_bool "GENERATE_VSCODE_SETTINGS" "$GENERATE_VSCODE_SETTINGS"
     validate_bool "INSTALL_VSCODE_EXT_CLANGD" "$INSTALL_VSCODE_EXT_CLANGD"
     validate_bool "INSTALL_VSCODE_EXT_CMAKE_TOOLS" "$INSTALL_VSCODE_EXT_CMAKE_TOOLS"
@@ -344,6 +354,7 @@ Configuration summary:
     - Testing bundle:          $([[ "$INSTALL_PROFILE_TESTING" == "1" ]] && echo "yes" || echo "no")
     - Productivity bundle:     $([[ "$INSTALL_PROFILE_PRODUCTIVITY" == "1" ]] && echo "yes" || echo "no")
     - Copilot tools bundle:    $([[ "$INSTALL_COPILOT_TOOLS" == "1" ]] && echo "yes" || echo "no")
+  - Terminal/shell setup:    $([[ "$INSTALL_SHELL_SETUP" == "1" ]] && echo "yes" || echo "no")
 
 EOF
 }
@@ -630,6 +641,8 @@ Planned actions:
      - CMake syntax extension: $([[ "$INSTALL_VSCODE_EXT_CMAKE_SYNTAX" == "1" ]] && echo "yes" || echo "no")
   10) Optionally generate .vscode defaults in current directory
   11) Configure git + ccache defaults and show versions
+  12) Terminal/shell setup via setup-shell.sh: $([[ "$INSTALL_SHELL_SETUP" == "1" ]] && echo "yes" || echo "no")
+      (preview it with: ./setup-shell.sh --check)
 
 To run for real, set CHECK_ONLY=0 (or unset it) and rerun.
 
@@ -1146,6 +1159,20 @@ EOF
     ok "Git and ccache configured"
 }
 
+run_shell_setup() {
+    CURRENT_STEP="terminal and shell setup"
+    [[ "$INSTALL_SHELL_SETUP" == "1" ]] || return 0
+
+    local shell_setup="${SCRIPT_DIR}/setup-shell.sh"
+    if [[ ! -r "$shell_setup" ]]; then
+        warn "setup-shell.sh was not found next to this script; skipping terminal setup."
+        return 0
+    fi
+    if ! bash "$shell_setup"; then
+        warn "setup-shell.sh reported a failure; rerun it directly to see the details."
+    fi
+}
+
 cleanup() {
     CURRENT_STEP="cleanup package cache"
     log "Cleaning package cache"
@@ -1255,7 +1282,7 @@ Recommended next actions for C++ in WSL:
   3) Run clangd from VS Code in this WSL environment
 EOF
 
-    if [[ "$INSTALL_COPILOT_TOOLS" == "1" ]] && command_exists direnv; then
+    if [[ "$INSTALL_SHELL_SETUP" != "1" && "$INSTALL_COPILOT_TOOLS" == "1" ]] && command_exists direnv; then
         cat <<'EOF'
 
 Copilot tools note:
@@ -1310,6 +1337,7 @@ main() {
     install_vscode_extensions
     generate_vscode_workspace_defaults
     configure_git_and_ccache
+    run_shell_setup
     cleanup
     show_versions
     show_warnings_recap

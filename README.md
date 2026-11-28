@@ -10,6 +10,7 @@ Bootstrap a modern **C++ in WSL** environment with a **clang/clangd-first** work
 - VS Code setup flow for WSL (optional Windows install + optional extension install)
 - Interactive optional-tool selection at startup (all prompts are collected before package installs begin)
 - Optional generation of `.vscode/settings.json` + `.vscode/extensions.json`
+- Optional terminal setup for bash (`setup-shell.sh`): starship prompt, fuzzy history/file search, `cmk`/`cmb`/`cmt` CMake helpers, and a Konsole profile on KDE
 - Safe reruns (idempotent design)
 
 > No Microsoft C/C++ language server by default. This setup is **all clang, all the time**.
@@ -81,6 +82,7 @@ GENERATE_VSCODE_SETTINGS=1 \
 | `INSTALL_PROFILE_RELIABILITY` | unset | Force install of reliability bundle (`1`/`0`) |
 | `INSTALL_PROFILE_TESTING` | unset | Force install of testing bundle (`1`/`0`) |
 | `INSTALL_PROFILE_PRODUCTIVITY` | unset | Force install of productivity CLI bundle (`1`/`0`) |
+| `INSTALL_SHELL_SETUP` | unset | Run `setup-shell.sh` at the end of bootstrap (`1`/`0`); see [Terminal setup](#terminal-setup-setup-shellsh) |
 | `GENERATE_VSCODE_SETTINGS` | unset | Force generation of `.vscode` defaults (`1`/`0`) |
 
 When `INSTALL_IWYU=1`, the script now tries the best available package candidate for your selected LLVM major (`include-what-you-use-<major>`, then `include-what-you-use`, then `iwyu`). If none are available on your release, it logs a clear warning and continues.
@@ -171,6 +173,68 @@ ctest --test-dir build --output-on-failure
 
 ---
 
+## Terminal setup (`setup-shell.sh`)
+
+Makes bash a comfortable place for C++ work. It runs on native Ubuntu/Kubuntu and in WSL, on its own or from bootstrap (`INSTALL_SHELL_SETUP=1`).
+
+```bash
+./setup-shell.sh --check      # show what would change, change nothing
+./setup-shell.sh              # apply
+./setup-shell.sh --uninstall  # remove the ~/.bashrc block, restore the Konsole default
+```
+
+What it sets up:
+
+- **Tools** from the Ubuntu archive: `starship`, `zoxide`, `eza`, `bat`, `fd-find`, `fzf`, `ripgrep`, `git-delta`, `direnv`, `bash-completion`, `lazygit`. Packages a release does not ship are skipped with a warning. `bat` and `fd` are linked into `~/.local/bin` under their usual names.
+- **JetBrainsMono Nerd Font** in `~/.local/share/fonts`, downloaded from the pinned Nerd Fonts release and checked against a pinned SHA-256.
+- **Bash configuration** in `~/.config/cppdev-shell/`, sourced from one marked block at the end of `~/.bashrc` (a timestamped backup is made first):
+  - Starship prompt (Catppuccin Mocha): directory, git branch and state, compiler and CMake versions inside C++ projects, command duration, exit status
+  - shared 200k-line history with timestamps, prefix search on Up/Down, case-insensitive completion
+  - `fzf` on Ctrl-R / Ctrl-T / Alt-C, `z` directory jumping, `direnv`, `eza` listings
+- **Konsole** (when installed): a "C++ Dev" profile with Catppuccin Mocha colours, 100k lines of scrollback, and Ctrl+click on `file:line:col` in compiler output opening that location in VS Code. It becomes the default profile; the previous default stays available under Settings > Manage Profiles.
+- **VS Code terminal font**: sets `terminal.integrated.fontFamily` to the Nerd Font, only if you have not set one, so prompt glyphs render in the integrated terminal.
+
+C++ helpers (run `cpphelp` in a new shell for the list):
+
+| Command | What it does |
+|---|---|
+| `cmk [config\|preset]` | Configure with Ninja + clang + ccache + mold into `build/<config>`. `config` is `debug` (default), `release`, `relwithdebinfo`, `minsizerel`, `asan`, `tsan`; anything else is used as a CMake preset name |
+| `cmb [target...]` | Build the active build directory (configures `debug` first if there is none) |
+| `cmt [ctest args]` | Build, then run CTest |
+| `cmr [target] [args]` | Build and run an executable; with no target, pick one with fzf |
+| `cmdbg [target] [args]` | Build and open in gdb (or lldb) |
+| `cmuse [dir]` | Switch the active build directory |
+| `cmclean [--purge]` | Clean, or delete, the active build directory |
+| `cxxrun file.cpp [args]` | Compile one file with warnings, ASan and UBSan, and run it |
+| `cfmt [--all]` | `clang-format` the C/C++ files you changed (or all tracked ones) |
+| `ctidy [files]` | `run-clang-tidy` against the active compile database |
+
+The helpers work from any subdirectory of a project. They also find build trees made by VS Code CMake Tools (`build/`, `out/build/<preset>/`), and they link `compile_commands.json` into the project root for clangd unless a real file is already there (`CPPDEV_LINK_COMPILE_COMMANDS=0` turns that off; you may want `compile_commands.json` in `.gitignore`).
+
+Editor integrations are left alone by design:
+
+- `CC`, `CXX` and `CMAKE_GENERATOR` are not exported, so CMake Tools kits and presets behave as before.
+- The config prints nothing at startup, never replaces the shell, and returns early when VS Code is only resolving the environment.
+- No `bash-preexec` or `ble.sh`. VS Code's shell integration (command decorations, run recent command, sticky scroll) works on top of the starship prompt.
+- `~/.inputrc` is not touched.
+
+Personal tweaks go in `~/.config/cppdev-shell/local.bash`, which is never overwritten.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `INSTALL_SHELL_PACKAGES` | `1` | Install missing CLI tools with apt (needs sudo) |
+| `INSTALL_NERD_FONT` | `1` | Download and install JetBrainsMono Nerd Font |
+| `CONFIGURE_KONSOLE` | `1` | Write the Konsole profile and colour scheme when Konsole is installed |
+| `SET_KONSOLE_DEFAULT` | `1` | Make "C++ Dev" the default Konsole profile |
+| `CONFIGURE_VSCODE_TERMINAL_FONT` | `1` | Set the VS Code terminal font if unset |
+| `CHECK_ONLY` | `0` | Same as `--check` |
+
+In WSL the terminal is drawn by Windows, so install the Nerd Font on Windows as well and select it in Windows Terminal and VS Code.
+
+The Konsole colour scheme uses the [Catppuccin](https://github.com/catppuccin/catppuccin) Mocha palette (MIT).
+
+---
+
 ## Optional CLI utilities worth installing
 
 Yes, installing core terminal utilities is a good idea for daily dev workflows.
@@ -245,6 +309,7 @@ INSTALL_WINDOWS_VSCODE=0 ./bootstrap-wsl-dev.sh
 
 ## What changed recently
 
+- Added `setup-shell.sh`: bash prompt, CLI tools, CMake workflow helpers and a Konsole profile, also runnable on native Ubuntu/Kubuntu
 - LLVM defaults to the current stable 22 release instead of the LLVM 23 development snapshot
 - GitHub CLI installs from GitHub's maintained APT repository instead of Ubuntu's obsolete 2.46 package
 - apt.llvm.org support is detected from the requested release endpoint, including Ubuntu 26.04, rather than a hard-coded codename list
